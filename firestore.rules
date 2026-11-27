@@ -1,0 +1,422 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    match /users/{userId} {
+      function isOwner() {
+        return isSignedIn() && request.auth.uid == userId;
+      }
+
+      function hasValidPreferences() {
+        let preferences = request.resource.data.get('preferences', {});
+        let privacy = preferences.get('privacy', {});
+        let chat = preferences.get('chat', {});
+        let notifications = preferences.get('notifications', {});
+        return preferences is map
+          && preferences.keys().hasOnly(['privacy', 'chat', 'notifications'])
+          && privacy is map
+          && privacy.keys().hasOnly(['showInSearch', 'readReceipts'])
+          && privacy.get('showInSearch', true) is bool
+          && privacy.get('readReceipts', true) is bool
+          && chat is map
+          && chat.keys().hasOnly(['enterToSend', 'compactMode'])
+          && chat.get('enterToSend', true) is bool
+          && chat.get('compactMode', false) is bool
+          && notifications is map
+          && notifications.keys().hasOnly(['messages'])
+          && notifications.get('messages', false) is bool;
+      }
+
+      allow read: if isOwner();
+
+      allow create: if isOwner()
+        && request.resource.data.keys().hasOnly([
+          'uid',
+          'name',
+          'email',
+          'about',
+          'photoURL',
+          'preferences',
+          'createdAt',
+          'updatedAt'
+        ])
+        && request.resource.data.keys().hasAll([
+          'uid',
+          'name',
+          'email',
+          'createdAt',
+          'updatedAt'
+        ])
+        && request.resource.data.uid == userId
+        && request.resource.data.email == request.auth.token.email
+        && request.resource.data.name is string
+        && request.resource.data.name.size() > 0
+        && request.resource.data.name.size() <= 80
+        && request.resource.data.get('about', '') is string
+        && request.resource.data.get('about', '').size() <= 200
+        && request.resource.data.get('photoURL', '') is string
+        && request.resource.data.get('photoURL', '').size() <= 2048
+        && hasValidPreferences()
+        && request.resource.data.createdAt is timestamp
+        && request.resource.data.updatedAt is timestamp;
+
+      allow update: if isOwner()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'name',
+          'about',
+          'photoURL',
+          'preferences',
+          'updatedAt'
+        ])
+        && request.resource.data.uid == userId
+        && request.resource.data.email == resource.data.email
+        && request.resource.data.name is string
+        && request.resource.data.name.size() > 0
+        && request.resource.data.name.size() <= 80
+        && request.resource.data.get('about', '') is string
+        && request.resource.data.get('about', '').size() <= 200
+        && request.resource.data.get('photoURL', '') is string
+        && request.resource.data.get('photoURL', '').size() <= 2048
+        && hasValidPreferences()
+        && request.resource.data.updatedAt is timestamp;
+
+      allow delete: if false;
+    }
+
+    match /publicProfiles/{userId} {
+      function isOwner() {
+        return isSignedIn() && request.auth.uid == userId;
+      }
+
+      function hasValidProfile() {
+        return request.resource.data.uid == userId
+          && request.resource.data.email == request.auth.token.email
+          && request.resource.data.emailLower == request.resource.data.email.lower()
+          && request.resource.data.nameLower == request.resource.data.name.lower()
+          && request.resource.data.name is string
+          && request.resource.data.name.size() > 0
+          && request.resource.data.name.size() <= 80
+          && request.resource.data.email is string
+          && request.resource.data.email.size() <= 254
+          && request.resource.data.emailLower is string
+          && request.resource.data.nameLower is string
+          && request.resource.data.get('about', '') is string
+          && request.resource.data.get('about', '').size() <= 200
+          && request.resource.data.get('photoURL', '') is string
+          && request.resource.data.get('photoURL', '').size() <= 2048
+          && request.resource.data.get('searchable', true) is bool
+          && request.resource.data.createdAt is timestamp
+          && request.resource.data.updatedAt is timestamp;
+      }
+
+      allow get: if isOwner();
+      allow list: if isSignedIn()
+        && request.query.limit <= 20
+        && resource.data.get('searchable', true) == true;
+
+      allow create: if isOwner()
+        && request.resource.data.keys().hasOnly([
+          'uid',
+          'name',
+          'nameLower',
+          'email',
+          'emailLower',
+          'about',
+          'photoURL',
+          'searchable',
+          'createdAt',
+          'updatedAt'
+        ])
+        && request.resource.data.keys().hasAll([
+          'uid',
+          'name',
+          'nameLower',
+          'email',
+          'emailLower',
+          'about',
+          'photoURL',
+          'searchable',
+          'createdAt',
+          'updatedAt'
+        ])
+        && hasValidProfile();
+
+      allow update: if isOwner()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'uid',
+          'name',
+          'nameLower',
+          'email',
+          'emailLower',
+          'about',
+          'photoURL',
+          'searchable',
+          'createdAt',
+          'updatedAt'
+        ])
+        && (
+          request.resource.data.createdAt == resource.data.get('createdAt', null)
+          || !(resource.data.get('createdAt', null) is timestamp)
+        )
+        && hasValidProfile();
+
+      allow delete: if false;
+    }
+
+    match /conversations/{conversationId} {
+      function isMember() {
+        return isSignedIn() && request.auth.uid in resource.data.participants;
+      }
+
+      function hasValidMembers() {
+        let memberEmails = request.resource.data.get('memberEmails', {});
+        let memberPhotos = request.resource.data.get('memberPhotos', {});
+        return request.resource.data.participants is list
+          && request.resource.data.participants.size() >= 1
+          && request.resource.data.participants.size() <= 100
+          && request.resource.data.memberNames is map
+          && request.resource.data.memberNames.keys().hasAll(request.resource.data.participants)
+          && request.resource.data.memberNames.keys().hasOnly(request.resource.data.participants)
+          && memberEmails is map
+          && memberEmails.keys().hasOnly(request.resource.data.participants)
+          && memberPhotos is map
+          && memberPhotos.keys().hasOnly(request.resource.data.participants);
+      }
+
+      function hasValidConversationType(isCreate) {
+        let type = request.resource.data.get('type', 'direct');
+        return (
+          type == 'direct'
+          && request.resource.data.participants.size() == 2
+        ) || (
+          type == 'group'
+          && request.resource.data.participants.size() >= (isCreate ? 3 : 1)
+          && request.resource.data.title is string
+          && request.resource.data.title.size() > 0
+          && request.resource.data.title.size() <= 80
+          && request.resource.data.createdBy is string
+          && (!isCreate || request.resource.data.createdBy == request.auth.uid)
+        );
+      }
+
+      allow get: if isSignedIn()
+        && (resource == null || request.auth.uid in resource.data.participants);
+      allow list: if isMember();
+
+      allow create: if isSignedIn()
+        && request.resource.data.keys().hasOnly([
+          'type',
+          'title',
+          'createdBy',
+          'participants',
+          'memberNames',
+          'memberEmails',
+          'memberPhotos',
+          'lastMessage',
+          'lastMessageId',
+          'lastMessageSenderId',
+          'lastMessageAt',
+          'createdAt',
+          'updatedAt'
+        ])
+        && request.resource.data.keys().hasAll([
+          'type',
+          'participants',
+          'memberNames',
+          'memberEmails',
+          'memberPhotos',
+          'lastMessage',
+          'lastMessageId',
+          'lastMessageAt',
+          'createdAt',
+          'updatedAt'
+        ])
+        && hasValidMembers()
+        && request.auth.uid in request.resource.data.participants
+        && hasValidConversationType(true)
+        && request.resource.data.lastMessage == ''
+        && request.resource.data.lastMessageAt == null
+        && request.resource.data.get('lastMessageSenderId', null) == null
+        && request.resource.data.createdAt is timestamp
+        && request.resource.data.updatedAt is timestamp;
+
+      allow update: if isMember()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'participants',
+          'memberNames',
+          'memberEmails',
+          'memberPhotos',
+          'type',
+          'lastMessage',
+          'lastMessageId',
+          'lastMessageSenderId',
+          'lastMessageAt',
+          'updatedAt'
+        ])
+        && request.resource.data.get('type', 'direct') == resource.data.get('type', 'direct')
+        && request.resource.data.get('title', '') == resource.data.get('title', '')
+        && request.resource.data.get('createdBy', '') == resource.data.get('createdBy', '')
+        && (request.resource.data.participants == resource.data.participants
+          || resource.data.type == 'group')
+        && hasValidMembers()
+        && hasValidConversationType(false)
+        && request.resource.data.lastMessage is string
+        && request.resource.data.lastMessage.size() <= 4000
+        && (request.resource.data.get('lastMessageId', null) == null
+          || request.resource.data.get('lastMessageId', null) is string)
+        && (request.resource.data.get('lastMessageSenderId', null) == null
+          || request.resource.data.lastMessageSenderId is string)
+        && (
+          request.resource.data.get('lastMessageSenderId', null)
+            == resource.data.get('lastMessageSenderId', null)
+          || request.resource.data.get('lastMessageSenderId', null) == request.auth.uid
+        )
+        && (request.resource.data.lastMessageAt == null
+          || request.resource.data.lastMessageAt is timestamp)
+        && request.resource.data.updatedAt is timestamp;
+
+      allow delete: if false;
+
+      match /messages/{messageId} {
+        function isConversationMember() {
+          return isSignedIn()
+            && request.auth.uid in get(
+              /databases/$(database)/documents/conversations/$(conversationId)
+            ).data.participants;
+        }
+
+        function isValidReadReceiptUpdate() {
+          let oldReadBy = resource.data.get('readBy', {});
+          let newReadBy = request.resource.data.get('readBy', {});
+          return request.resource.data.diff(resource.data).affectedKeys().hasOnly(['readBy'])
+            && newReadBy is map
+            && newReadBy.diff(oldReadBy).affectedKeys().hasOnly([request.auth.uid])
+            && request.auth.uid in newReadBy.keys()
+            && newReadBy[request.auth.uid] is timestamp;
+        }
+
+        function isValidDeliveryReceiptUpdate() {
+          let oldDeliveredBy = resource.data.get('deliveredBy', {});
+          let newDeliveredBy = request.resource.data.get('deliveredBy', {});
+          return request.resource.data.diff(resource.data).affectedKeys().hasOnly(['deliveredBy'])
+            && newDeliveredBy is map
+            && newDeliveredBy.diff(oldDeliveredBy).affectedKeys().hasOnly([request.auth.uid])
+            && request.auth.uid in newDeliveredBy.keys()
+            && newDeliveredBy[request.auth.uid] is timestamp;
+        }
+
+        function isValidReactionUpdate() {
+          let oldReactions = resource.data.get('reactions', {});
+          let newReactions = request.resource.data.get('reactions', {});
+          return request.resource.data.diff(resource.data).affectedKeys().hasOnly(['reactions'])
+            && newReactions is map
+            && newReactions.diff(oldReactions).affectedKeys().hasOnly([request.auth.uid])
+            && (!(request.auth.uid in newReactions.keys())
+              || newReactions[request.auth.uid] in ['👍', '❤️', '😂', '😮', '😢', '🙏']);
+        }
+
+        allow read: if isConversationMember();
+
+        allow create: if isConversationMember()
+          && request.resource.data.keys().hasOnly([
+            'senderId',
+            'senderName',
+            'text',
+            'replyTo',
+            'reactions',
+            'deliveredBy',
+            'readBy',
+            'deleted',
+            'createdAt'
+          ])
+          && request.resource.data.keys().hasAll([
+            'senderId',
+            'senderName',
+            'text',
+            'replyTo',
+            'reactions',
+            'readBy',
+            'deleted',
+            'createdAt'
+          ])
+          && request.resource.data.senderId == request.auth.uid
+          && request.resource.data.senderName is string
+          && request.resource.data.senderName.size() > 0
+          && request.resource.data.senderName.size() <= 80
+          && request.resource.data.text is string
+          && request.resource.data.text.size() > 0
+          && request.resource.data.text.size() <= 4000
+          && (request.resource.data.replyTo == null || request.resource.data.replyTo is map)
+          && request.resource.data.reactions is map
+          && request.resource.data.reactions.size() == 0
+          && request.resource.data.get('deliveredBy', {}) is map
+          && request.resource.data.get('deliveredBy', {}).size() == 0
+          && request.resource.data.readBy is map
+          && request.auth.uid in request.resource.data.readBy.keys()
+          && request.resource.data.readBy.keys().hasOnly([request.auth.uid])
+          && request.resource.data.deleted == false
+          && request.resource.data.createdAt is timestamp;
+
+        allow update: if isConversationMember()
+          && (
+            (
+              request.resource.data.senderId == resource.data.senderId
+              && request.auth.uid == resource.data.senderId
+              && resource.data.get('deleted', false) != true
+              && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                'text',
+                'editedAt'
+              ])
+              && request.resource.data.text is string
+              && request.resource.data.text.size() > 0
+              && request.resource.data.text.size() <= 4000
+              && request.resource.data.editedAt is timestamp
+            )
+            || (
+              request.resource.data.senderId == resource.data.senderId
+              && request.auth.uid == resource.data.senderId
+              && resource.data.get('deleted', false) != true
+              && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                'text',
+                'deleted',
+                'deletedAt'
+              ])
+              && request.resource.data.text == ''
+              && request.resource.data.deleted == true
+              && request.resource.data.deletedAt is timestamp
+            )
+            || isValidReadReceiptUpdate()
+            || isValidDeliveryReceiptUpdate()
+            || (
+              resource.data.get('deleted', false) != true
+              && isValidReactionUpdate()
+            )
+          );
+
+        allow delete: if false;
+      }
+
+      match /typing/{userId} {
+        function isConversationMember() {
+          return isSignedIn()
+            && request.auth.uid in get(
+              /databases/$(database)/documents/conversations/$(conversationId)
+            ).data.participants;
+        }
+
+        allow read: if isConversationMember();
+        allow create, update: if isConversationMember()
+          && request.auth.uid == userId
+          && request.resource.data.keys().hasOnly(['uid', 'updatedAt'])
+          && request.resource.data.keys().hasAll(['uid', 'updatedAt'])
+          && request.resource.data.uid == userId
+          && request.resource.data.updatedAt is timestamp;
+        allow delete: if isConversationMember() && request.auth.uid == userId;
+      }
+    }
+  }
+}
